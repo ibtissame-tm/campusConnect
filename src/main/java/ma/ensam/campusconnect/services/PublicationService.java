@@ -1,127 +1,134 @@
 package ma.ensam.campusconnect.services;
+
 import ma.ensam.campusconnect.entities.Club;
 import ma.ensam.campusconnect.entities.Publication;
 import ma.ensam.campusconnect.entities.Utilisateur;
-import ma.ensam.campusconnect.enums.*;
-import ma.ensam.campusconnect.repositories.AdhesionLectureRepository;
+import ma.ensam.campusconnect.enums.RoleGlobal;
+import ma.ensam.campusconnect.enums.TypePublication;
+import ma.ensam.campusconnect.enums.TypeRoleClub;
+import ma.ensam.campusconnect.enums.Visibilite;
 import ma.ensam.campusconnect.repositories.PublicationRepository;
-import ma.ensam.campusconnect.repositories.RoleClubLectureRepository;
-import org.springframework.beans.factory.annotation.Autowired;
+import ma.ensam.campusconnect.repositories.RoleClubRepository;
+import ma.ensam.campusconnect.repositories.UtilisateurRepository;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import java.time.LocalDateTime;
-import java.util.List;
+
+/**
+ * F6 : publication de l'école par l'administrateur (sans club, toujours publique).
+ * F9, F10, F11 : publier, modifier, supprimer et choisir la visibilité (responsable média).
+ * Le type et la visibilité sont obligatoires à chaque publication (include du diagramme).
+ */
 @Service
 public class PublicationService {
-    @Autowired
-    private PublicationRepository publicationRepository;
-    @Autowired
-    private ClubService clubService;
-    @Autowired
-    private RoleClubLectureRepository roleClubLectureRepository;
-    @Autowired
-    private AdhesionLectureRepository adhesionLectureRepository;
+
+    /** La colonne TEXT contient 65 535 octets, soit au moins 16 000 caractères. */
+    private static final int CONTENU_MAX = 10_000;
+
+    private final PublicationRepository publicationRepository;
+    private final UtilisateurRepository utilisateurRepository;
+    private final RoleClubRepository roleClubRepository;
+    private final ClubService clubService;
+
+    public PublicationService(PublicationRepository publicationRepository,
+                              UtilisateurRepository utilisateurRepository,
+                              RoleClubRepository roleClubRepository,
+                              ClubService clubService) {
+        this.publicationRepository = publicationRepository;
+        this.utilisateurRepository = utilisateurRepository;
+        this.roleClubRepository = roleClubRepository;
+        this.clubService = clubService;
+    }
 
     @Transactional
-    public Publication ajouterPublication(Long clubId, String contenu, String imageUrl,
-                                          Visibilite visibilite,
-                                          TypePublication typePublication,
-                                          Utilisateur auteur) {
-        Publication publication = new Publication();
-        publication.setContenu(contenu);
-        publication.setImageUrl(imageUrl);
-        publication.setTypePublication(
-                typePublication != null ? typePublication : TypePublication.ACTUALITE);
-        publication.setAuteur(auteur);
-        publication.setDateCreation(LocalDateTime.now());
+    public Publication publier(String emailAuteur, Long clubId, String contenu, String imageUrl,
+                               TypePublication type, Visibilite visibilite) {
+        Utilisateur auteur = utilisateur(emailAuteur);
+        Publication p = new Publication();
+        p.setAuteur(auteur);
+        p.setContenu(contenuObligatoire(contenu));
+        p.setImageUrl(Affichage.url(imageUrl, "Image"));
+        p.setType(typeObligatoire(type));
 
         if (clubId == null) {
+            // Publication de l'école : réservée à l'administrateur, toujours publique.
             if (auteur.getRoleGlobal() != RoleGlobal.ADMIN) {
-                throw new AccessDeniedException("Réservé à l'administrateur");
+                throw new AccessDeniedException("Réservé à l'administrateur principal.");
             }
-            publication.setVisibilite(Visibilite.PUBLIQUE);
+            p.setVisibilite(Visibilite.PUBLIQUE);
         } else {
             Club club = clubService.trouverParId(clubId);
-            verifierResponsableMedia(auteur, clubId);
-            publication.setClub(club);
-            publication.setVisibilite(
-                    visibilite != null ? visibilite : Visibilite.PUBLIQUE);
+            verifierResponsableMedia(auteur, club);
+            p.setClub(club);
+            p.setVisibilite(visibiliteObligatoire(visibilite));
         }
-        return publicationRepository.save(publication);
-    }
-    public List<Publication> listerPublicationsClub(Long clubId, Utilisateur utilisateur) {
-        clubService.trouverParId(clubId);
-        if (peutVoirPublicationsPrivees(utilisateur, clubId)) {
-            return publicationRepository.findByClubIdOrderByDateCreationDesc(clubId);
-        }
-        return publicationRepository
-                .findByClubIdAndVisibiliteOrderByDateCreationDesc(clubId, Visibilite.PUBLIQUE);
+        return publicationRepository.save(p);
     }
 
-    public List<Publication> listerCompetitions() {
-        return publicationRepository
-                .findByTypePublicationAndVisibiliteOrderByDateCreationDesc(
-                        TypePublication.COMPETITION, Visibilite.PUBLIQUE);
+    @Transactional
+    public Publication modifier(Long id, String emailDemandeur, String contenu, String imageUrl,
+                                TypePublication type, Visibilite visibilite) {
+        Publication p = trouverParId(id);
+        verifierDroitDeGestion(utilisateur(emailDemandeur), p);
+        p.setContenu(contenuObligatoire(contenu));
+        p.setImageUrl(Affichage.url(imageUrl, "Image"));
+        p.setType(typeObligatoire(type));
+        p.setVisibilite(p.estAnnonce() ? Visibilite.PUBLIQUE : visibiliteObligatoire(visibilite));
+        return publicationRepository.save(p);
+    }
+
+    @Transactional
+    public void supprimer(Long id, String emailDemandeur) {
+        Publication p = trouverParId(id);
+        verifierDroitDeGestion(utilisateur(emailDemandeur), p);
+        publicationRepository.delete(p);
     }
 
     public Publication trouverParId(Long id) {
         return publicationRepository.findById(id)
-                .orElseThrow(() -> new RuntimeException("La publication n'existe pas"));
+                .orElseThrow(() -> new IllegalArgumentException("Publication introuvable."));
     }
 
-    @Transactional
-    public Publication modifierPublication(Long id, Utilisateur demandeur,
-                                           String contenu, Visibilite visibilite) {
-        Publication publication = trouverParId(id);
-        verifierDroitDeGestion(demandeur, publication);
+    private Utilisateur utilisateur(String email) {
+        return utilisateurRepository.findByEmail(email)
+                .orElseThrow(() -> new IllegalArgumentException("Utilisateur introuvable."));
+    }
 
-        if (contenu != null) {
-            publication.setContenu(contenu);
+    private void verifierResponsableMedia(Utilisateur u, Club club) {
+        if (!roleClubRepository.existsByUtilisateurIdAndClubIdAndRole(
+                u.getId(), club.getId(), TypeRoleClub.RESPONSABLE_MEDIA)) {
+            throw new AccessDeniedException("Vous n'êtes pas responsable média de ce club.");
         }
-        if (visibilite != null) {
-            if (publication.getClub() == null && visibilite == Visibilite.PRIVEE) {
-                throw new RuntimeException("Une publication de l'école est toujours publique");
-            }
-            publication.setVisibilite(visibilite);
-        }
-        publication.setDateModification(LocalDateTime.now());
-        return publicationRepository.save(publication);
-    }
-
-    @Transactional
-    public void supprimerPublication(Long id, Utilisateur demandeur) {
-        Publication publication = trouverParId(id);
-        verifierDroitDeGestion(demandeur, publication);
-        publicationRepository.delete(publication);
-    }
-
-
-
-    private boolean peutVoirPublicationsPrivees(Utilisateur u, Long clubId) {
-        if (u.getRoleGlobal() == RoleGlobal.ADMIN) {
-            return true;
-        }
-        return roleClubLectureRepository.existsByUtilisateurIdAndClubId(u.getId(), clubId)
-                || adhesionLectureRepository.existsByUtilisateurIdAndClubIdAndStatut(
-                u.getId(), clubId, StatutAdhesion.ACTIVE);
-    }
-
-    private void verifierResponsableMedia(Utilisateur u, Long clubId) {
-        boolean ok = roleClubLectureRepository.existsByUtilisateurIdAndClubIdAndRole(
-                u.getId(), clubId, TypeRoleClub.RESPONSABLE_MEDIA);
-        if (!ok) {
-            throw new AccessDeniedException("Vous n'êtes pas responsable média de ce club");
+        if (!club.isActif()) {
+            throw new IllegalArgumentException("Ce club est désactivé.");
         }
     }
 
+    /** Publication de l'école → administrateur ; publication de club → responsable média du club. */
     private void verifierDroitDeGestion(Utilisateur u, Publication p) {
-        if (p.getClub() == null) {
+        if (p.estAnnonce()) {
             if (u.getRoleGlobal() != RoleGlobal.ADMIN) {
-                throw new AccessDeniedException("Réservé à l'administrateur");
+                throw new AccessDeniedException("Réservé à l'administrateur principal.");
             }
         } else {
-            verifierResponsableMedia(u, p.getClub().getId());
+            verifierResponsableMedia(u, p.getClub());
         }
+    }
+
+    private String contenuObligatoire(String contenu) {
+        if (contenu == null || contenu.isBlank()) {
+            throw new IllegalArgumentException("Le contenu de la publication est obligatoire.");
+        }
+        return Affichage.texteLong(contenu, CONTENU_MAX, "Contenu");
+    }
+
+    private TypePublication typeObligatoire(TypePublication type) {
+        if (type == null) throw new IllegalArgumentException("Choisissez le type de publication.");
+        return type;
+    }
+
+    private Visibilite visibiliteObligatoire(Visibilite v) {
+        if (v == null) throw new IllegalArgumentException("Choisissez la visibilité de la publication.");
+        return v;
     }
 }

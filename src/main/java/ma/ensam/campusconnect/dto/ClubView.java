@@ -7,8 +7,8 @@ import ma.ensam.campusconnect.entities.Club;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
-import ma.ensam.campusconnect.dto.StudentView;
 
+/** Données d'affichage d'un club (cartes, page club, gestion, admin). */
 @Getter
 @Setter
 public class ClubView {
@@ -18,13 +18,14 @@ public class ClubView {
     private String initiales;
     private String logoUrl;
     private String coverUrl;
+    private boolean actif = true;
     private int colorIndex;              // 0 à 4 : classes CSS c0..c4
     private long followersCount;
     private long membersCount;
+    private long pendingCount;
     private long postsCount;
     private boolean followedByMe;
     private String membershipStatus;     // null | EN_ATTENTE | ACTIVE | INACTIVE
-    private List<ResponsableView> responsables = new ArrayList<>();
     private List<StudentView> membres = new ArrayList<>();
 
     public static String calculerInitiales(String nom) {
@@ -49,17 +50,19 @@ public class ClubView {
         ClubView v = new ClubView();
         v.setId(c.getId());
         v.setNom(c.getNom());
+        v.setDescription(c.getDescription());
         v.setInitiales(calculerInitiales(c.getNom()));
         v.setLogoUrl(videSiBlanc(c.getLogoUrl()));
         v.setCoverUrl(videSiBlanc(c.getCouvertureUrl()));
+        v.setActif(c.isActif());
         v.setColorIndex((int) (c.getId() % 5));
         return v;
     }
 
-    /** Pseudo-club pour les annonces de l'école (publication sans club). id = null : pas de page club. */
+    /** Pseudo-club pour les publications de l'école (sans club). id = null : pas de page club. */
     public static ClubView ecole() {
         ClubView v = new ClubView();
-        v.setNom("ENSAM Casablanca");
+        v.setNom("ENSAM Casablanca · Administration");
         v.setInitiales("EN");
         v.setColorIndex(2);
         return v;

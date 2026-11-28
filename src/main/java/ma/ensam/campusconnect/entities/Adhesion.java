@@ -2,19 +2,14 @@ package ma.ensam.campusconnect.entities;
 
 import jakarta.persistence.*;
 import lombok.*;
-
-import java.time.LocalDateTime;
 import ma.ensam.campusconnect.enums.StatutAdhesion;
 
+import java.time.LocalDateTime;
 
+/** Table adhesion : un étudiant est-il membre du club ? */
 @Entity
-@Table(
-        uniqueConstraints = {
-                @UniqueConstraint(
-                        columnNames = {"utilisateur_id", "club_id"}
-                )
-        }
-)
+@Table(name = "adhesion",
+        uniqueConstraints = @UniqueConstraint(columnNames = {"utilisateur_id", "club_id"}))
 @Getter
 @Setter
 @NoArgsConstructor
@@ -25,11 +20,6 @@ public class Adhesion {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    @Enumerated(EnumType.STRING)
-    private StatutAdhesion statut;
-
-    private LocalDateTime dateAdhesion;
-
     @ManyToOne
     @JoinColumn(name = "utilisateur_id", nullable = false)
     private Utilisateur utilisateur;
@@ -38,8 +28,15 @@ public class Adhesion {
     @JoinColumn(name = "club_id", nullable = false)
     private Club club;
 
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false)
+    private StatutAdhesion statut;
+
+    @Column(name = "date_adhesion")
+    private LocalDateTime dateAdhesion;
+
     @PrePersist
     public void prePersist() {
-        dateAdhesion = LocalDateTime.now();
+        if (dateAdhesion == null) dateAdhesion = LocalDateTime.now();
     }
 }

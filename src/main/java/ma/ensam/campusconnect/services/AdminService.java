@@ -2,6 +2,7 @@ package ma.ensam.campusconnect.services;
 
 import ma.ensam.campusconnect.dto.ActiviteView;
 import ma.ensam.campusconnect.dto.ClubView;
+import ma.ensam.campusconnect.dto.RoleView;
 import ma.ensam.campusconnect.dto.StudentRowView;
 import ma.ensam.campusconnect.dto.StudentView;
 import ma.ensam.campusconnect.entities.Club;
@@ -16,11 +17,11 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.LocalDate;
 import java.time.format.TextStyle;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
+/** Données du tableau de bord de l'administrateur principal. */
 @Service
 public class AdminService {
 
@@ -29,50 +30,45 @@ public class AdminService {
     private final PublicationRepository publicationRepository;
     private final AbonnementRepository abonnementRepository;
     private final AdhesionRepository adhesionRepository;
+    private final RoleClubRepository roleClubRepository;
 
     public AdminService(UtilisateurRepository utilisateurRepository,
                         ClubRepository clubRepository,
                         PublicationRepository publicationRepository,
                         AbonnementRepository abonnementRepository,
-                        AdhesionRepository adhesionRepository) {
+                        AdhesionRepository adhesionRepository,
+                        RoleClubRepository roleClubRepository) {
         this.utilisateurRepository = utilisateurRepository;
         this.clubRepository = clubRepository;
         this.publicationRepository = publicationRepository;
         this.abonnementRepository = abonnementRepository;
         this.adhesionRepository = adhesionRepository;
+        this.roleClubRepository = roleClubRepository;
     }
 
     @Transactional(readOnly = true)
     public Map<String, Long> stats() {
-        long etudiants = utilisateurRepository.findAll().stream()
-                .filter(u -> u.getRoleGlobal() == RoleGlobal.ETUDIANT)
-                .count();
         return Map.of(
-                "studentsCount", etudiants,
+                "studentsCount", utilisateurRepository.countByRoleGlobal(RoleGlobal.ETUDIANT),
                 "clubsCount", clubRepository.count(),
                 "postsCount", publicationRepository.count(),
-                "pendingReportsCount", 0L);   // branché à l'étape 3 (signalements)
+                "rolesCount", roleClubRepository.count());
     }
 
-    /** Publications (non masquées) des 7 derniers jours, pour le graphique. */
+    /** Nombre de publications sur les 7 derniers jours (graphique). */
     @Transactional(readOnly = true)
     public List<ActiviteView> activite() {
         LocalDate aujourdHui = LocalDate.now();
         List<Publication> publications = publicationRepository.findAll();
 
         List<LocalDate> jours = new ArrayList<>();
-        for (int i = 6; i >= 0; i--) {
-            jours.add(aujourdHui.minusDays(i));
-        }
+        for (int i = 6; i >= 0; i--) jours.add(aujourdHui.minusDays(i));
 
         List<Long> comptes = jours.stream()
                 .map(j -> publications.stream()
-                        .filter(p -> !p.isMasquee()
-                                && p.getDateCreation() != null
-                                && p.getDateCreation().toLocalDate().equals(j))
+                        .filter(p -> p.getDateCreation() != null && p.getDateCreation().toLocalDate().equals(j))
                         .count())
                 .toList();
-
         long max = comptes.stream().mapToLong(Long::longValue).max().orElse(0);
 
         List<ActiviteView> resultat = new ArrayList<>();
@@ -86,61 +82,61 @@ public class AdminService {
 
     @Transactional(readOnly = true)
     public List<ClubView> clubs() {
-        return clubRepository.findAll().stream()
+        return clubRepository.findAllByOrderByNomAsc().stream()
                 .map(c -> {
                     ClubView v = ClubView.leger(c);
                     v.setFollowersCount(abonnementRepository.countByClubId(c.getId()));
-                    v.setMembersCount(adhesionRepository
-                            .countByClubIdAndStatut(c.getId(), StatutAdhesion.ACTIVE));
+                    v.setMembersCount(adhesionRepository.countByClubIdAndStatut(c.getId(), StatutAdhesion.ACTIVE));
                     v.setPostsCount(publicationRepository.countByClubId(c.getId()));
                     return v;
                 })
-                .sorted(Comparator.comparing(
-                        (ClubView v) -> v.getNom() == null ? "" : v.getNom(),
-                        String.CASE_INSENSITIVE_ORDER))
                 .toList();
     }
 
+    /** Tous les comptes (F4), filtrés par nom ou e-mail. */
     @Transactional(readOnly = true)
-    public List<StudentRowView> etudiants(String q) {
+    public List<StudentRowView> comptes(String q) {
         String recherche = q == null ? "" : q.trim().toLowerCase();
         List<StudentRowView> resultat = new ArrayList<>();
-
-        for (Utilisateur u : utilisateurRepository.findAll()) {
-            if (u.getRoleGlobal() != RoleGlobal.ETUDIANT) continue;
-
+        for (Utilisateur u : utilisateurRepository.findAllByOrderByRoleGlobalAscNomAscPrenomAsc()) {
             StudentView s = new StudentView(u);
-            String nomComplet = (s.getPrenom() + " " + s.getNom()).trim();
-
             boolean correspond = recherche.isEmpty()
-                    || nomComplet.toLowerCase().contains(recherche)
+                    || s.getNomComplet().toLowerCase().contains(recherche)
                     || s.getEmail().toLowerCase().contains(recherche);
             if (!correspond) continue;
-
             long clubsCount = adhesionRepository.findByUtilisateurId(u.getId()).stream()
                     .filter(a -> a.getStatut() == StatutAdhesion.ACTIVE)
                     .count();
-            resultat.add(new StudentRowView(u.getId(), nomComplet, s.getInitiales(), clubsCount));
-
-            if (resultat.size() >= 100) break;
+            resultat.add(new StudentRowView(u.getId(), s.getNomComplet(), s.getInitiales(), s.getEmail(),
+                    u.getRoleGlobal().name(), u.isActif(), clubsCount));
         }
         return resultat;
     }
 
-    @Transactional
-    public void creerClub(String nom, String description) {
-        if (nom == null || nom.isBlank()) {
-            throw new IllegalArgumentException("Le nom du club est obligatoire.");
-        }
-        String nomPropre = nom.trim();
-        if (clubRepository.existsByNom(nomPropre)) {
-            throw new IllegalArgumentException("Un club avec ce nom existe déjà.");
-        }
-        Club club = new Club();
-        club.setNom(nomPropre);
-        club.setDescription(description == null ? null : description.trim());
-        club.setActive(true);
-        clubRepository.save(club);
+    /** Étudiants actifs (listes déroulantes d'attribution de rôle). */
+    @Transactional(readOnly = true)
+    public List<StudentView> etudiants() {
+        return utilisateurRepository.findByRoleGlobalOrderByNomAscPrenomAsc(RoleGlobal.ETUDIANT).stream()
+                .filter(Utilisateur::isActif)
+                .map(StudentView::new)
+                .toList();
+    }
+
+    /** Rôles attribués (F5). */
+    @Transactional(readOnly = true)
+    public List<RoleView> roles() {
+        return roleClubRepository.findAllByOrderByClubNomAscRoleAsc().stream()
+                .map(r -> {
+                    StudentView s = new StudentView(r.getUtilisateur());
+                    return new RoleView(r.getId(), s.getNomComplet(), s.getInitiales(), s.getEmail(),
+                            r.getClub().getNom(), r.getRole().name(), Affichage.date(r.getDateAttribution()));
+                })
+                .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public List<Club> clubsPourListe() {
+        return clubRepository.findAllByOrderByNomAsc();
     }
 
     private String libelleJour(LocalDate d) {

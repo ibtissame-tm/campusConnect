@@ -1,10 +1,9 @@
 <!DOCTYPE html>
 <!--
   Emplacement : src/main/resources/templates/auth/login.html
-  Controller  : @GetMapping("/login") public String login() { return "auth/login"; }
-  Spring Security : .formLogin(f -> f.loginPage("/login").loginProcessingUrl("/login").defaultSuccessUrl("/home", true))
-  Les champs doivent s'appeler "username" et "password" (valeurs par défaut de Spring Security).
-  Seuls les comptes étudiants ENSAM peuvent se connecter : il n'y a volontairement aucune inscription.
+  Controller  : AuthController  @GetMapping("/login")
+  F1 : connexion sécurisée (Spring Security, mots de passe BCrypt). Champs "username" (e-mail) et "password".
+  Il n'y a pas d'inscription : les comptes sont créés par l'administrateur principal (F4).
 -->
 <html lang="fr" xmlns:th="http://www.thymeleaf.org">
 <head th:replace="~{fragments/layout :: head('Connexion')}"></head>
@@ -13,7 +12,7 @@
 
 <div class="auth">
   <section class="auth-side">
-    <a class="brand" th:href="@{/}" href="#">
+    <a class="brand" th:href="@{/presentation}">
       <span class="brand-mark"><svg class="icon"><use href="#i-cap"/></svg></span>
       <span class="brand-name">CampusConnect<small>ENSAM Casablanca</small></span>
     </a>
@@ -22,8 +21,8 @@
       <p class="lead">Découvrez les clubs, suivez leurs actualités et rejoignez ceux qui vous ressemblent.</p>
       <ul class="auth-points">
         <li><span class="tick"><svg class="icon"><use href="#i-compass"/></svg></span> Explorez tous les clubs de l'école</li>
-        <li><span class="tick"><svg class="icon"><use href="#i-heart"/></svg></span> Suivez, aimez et commentez les publications officielles</li>
-        <li><span class="tick"><svg class="icon"><use href="#i-bell"/></svg></span> Recevez les réponses à vos demandes d'adhésion</li>
+        <li><span class="tick"><svg class="icon"><use href="#i-heart"/></svg></span> Suivez leurs publications dans votre fil d'actualité</li>
+        <li><span class="tick"><svg class="icon"><use href="#i-trophy"/></svg></span> Consultez les annonces et compétitions de l'école</li>
       </ul>
     </div>
     <p class="hint" style="color:#8f9cc9">© ENSAM Casablanca · Projet CampusConnect</p>
@@ -32,20 +31,20 @@
   <section class="auth-main">
     <div class="auth-card">
       <h2>Connexion</h2>
-      <p class="sub">Utilisez votre compte étudiant ENSAM.</p>
+      <p class="sub">Utilisez le compte fourni par l'administration.</p>
 
       <!-- Messages renvoyés par Spring Security (?error / ?logout) -->
       <div class="alert alert-error" role="alert" th:if="${param.error}" style="margin-top:20px">
-        Identifiants incorrects ou compte non autorisé.</div>
+        Identifiants incorrects ou compte désactivé.</div>
       <div class="alert alert-success" role="status" th:if="${param.logout}" style="margin-top:20px">
         Vous avez été déconnecté.</div>
 
-      <form class="form-stack" th:action="@{/login}" action="#" method="post">
+      <form class="form-stack" th:action="@{/login}" method="post">
         <div class="field">
           <label for="username">Adresse e-mail</label>
           <div class="input-wrap">
             <svg class="icon"><use href="#i-user"/></svg>
-            <input class="input" id="username" name="username" type="email" autocomplete="username" placeholder="prenom.nom@exemple.ma" required autofocus>
+            <input class="input" id="username" name="username" type="email" autocomplete="username" placeholder="prenom.nom@ensam.ma" required autofocus>
           </div>
         </div>
         <div class="field">
@@ -58,7 +57,7 @@
         <button class="btn btn-primary btn-block" type="submit">Se connecter</button>
       </form>
 
-      <p class="auth-note">Accès réservé aux étudiants de l'ENSAM Casablanca.<br>Un problème de compte ? Contactez l'administration.</p>
+      <p class="auth-note">Accès réservé aux étudiants et au personnel de l'ENSAM Casablanca.<br>Un problème de compte ? Contactez l'administration. · <a class="link-more" href="/presentation" th:href="@{/presentation}">Découvrir CampusConnect</a></p>
     </div>
   </section>
 </div>

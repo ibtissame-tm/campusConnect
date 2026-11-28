@@ -4,17 +4,12 @@ import jakarta.persistence.*;
 import lombok.*;
 import ma.ensam.campusconnect.enums.TypeRoleClub;
 
-
 import java.time.LocalDateTime;
 
+/** Table role_club : rôle de gestion d'un utilisateur dans un club. */
 @Entity
-@Table(
-        uniqueConstraints = {
-                @UniqueConstraint(
-                        columnNames = {"utilisateur_id", "club_id", "role"}
-                )
-        }
-)
+@Table(name = "role_club",
+        uniqueConstraints = @UniqueConstraint(columnNames = {"utilisateur_id", "club_id", "role"}))
 @Getter
 @Setter
 @NoArgsConstructor
@@ -25,11 +20,6 @@ public class RoleClub {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    @Enumerated(EnumType.STRING)
-    private TypeRoleClub role;
-
-    private LocalDateTime dateAttribution;
-
     @ManyToOne
     @JoinColumn(name = "utilisateur_id", nullable = false)
     private Utilisateur utilisateur;
@@ -38,8 +28,15 @@ public class RoleClub {
     @JoinColumn(name = "club_id", nullable = false)
     private Club club;
 
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false)
+    private TypeRoleClub role;
+
+    @Column(name = "date_attribution")
+    private LocalDateTime dateAttribution;
+
     @PrePersist
     public void prePersist() {
-        dateAttribution = LocalDateTime.now();
+        if (dateAttribution == null) dateAttribution = LocalDateTime.now();
     }
 }

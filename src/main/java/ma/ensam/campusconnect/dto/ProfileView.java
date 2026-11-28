@@ -11,7 +11,7 @@ public class ProfileView {
     private String initiales;
     private String email;
     private String photoUrl;
+    private String roleGlobal;
     private long followingCount;
     private long membershipCount;
-    private long interactionCount;
 }

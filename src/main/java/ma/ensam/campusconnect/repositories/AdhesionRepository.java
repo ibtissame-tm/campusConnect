@@ -11,12 +11,15 @@ public interface AdhesionRepository extends JpaRepository<Adhesion, Long> {
 
     Optional<Adhesion> findByUtilisateurIdAndClubId(Long utilisateurId, Long clubId);
 
+    boolean existsByUtilisateurIdAndClubIdAndStatut(Long utilisateurId, Long clubId, StatutAdhesion statut);
+
     long countByClubIdAndStatut(Long clubId, StatutAdhesion statut);
 
     List<Adhesion> findByUtilisateurId(Long utilisateurId);
 
-    List<Adhesion> findByClubIdAndStatut(
-            Long clubId,
-            StatutAdhesion statut
-    );
+    List<Adhesion> findByClubIdOrderByDateAdhesionDesc(Long clubId);
+
+    List<Adhesion> findByClubIdAndStatutOrderByDateAdhesionAsc(Long clubId, StatutAdhesion statut);
+
+    void deleteByClubId(Long clubId);
 }

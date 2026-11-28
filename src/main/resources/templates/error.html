@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<!--
+  Emplacement : src/main/resources/templates/error.html
+  Page d'erreur générique de Spring Boot (403 accès refusé, 404 introuvable, 500…).
+  Autonome : n'utilise pas la sidebar (l'utilisateur peut ne pas être connecté).
+-->
+<html lang="fr" xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{fragments/layout :: head('Erreur')}"></head>
+<body>
+<svg th:replace="~{fragments/layout :: sprite}"></svg>
+<div class="auth" style="grid-template-columns:1fr">
+  <section class="auth-main">
+    <div class="auth-card" style="text-align:center">
+      <span class="stat-ico" style="margin:0 auto 16px"><svg class="icon"><use href="#i-shield"/></svg></span>
+      <h2 th:text="${status == 403} ? 'Accès refusé' : (${status == 404} ? 'Page introuvable' : 'Une erreur est survenue')">Une erreur est survenue</h2>
+      <p class="sub" th:text="${status == 403} ? 'Vous n\'avez pas les droits nécessaires pour cette action.'
+                              : (${status == 404} ? 'La page ou l\'élément demandé n\'existe pas (ou plus).'
+                              : 'Veuillez réessayer. Si le problème persiste, contactez l\'administration.')">Veuillez réessayer.</p>
+      <p class="hint" th:if="${status != null}" th:text="'Code : ' + ${status}">Code : 500</p>
+      <a class="btn btn-primary" style="margin-top:20px" th:href="@{/home}">Retour à l'accueil</a>
+    </div>
+  </section>
+</div>
+</body>
+</html>

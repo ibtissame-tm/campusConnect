@@ -4,7 +4,6 @@ import ma.ensam.campusconnect.dto.ProfileView;
 import ma.ensam.campusconnect.dto.StudentView;
 import ma.ensam.campusconnect.entities.Utilisateur;
 import ma.ensam.campusconnect.enums.StatutAdhesion;
-import ma.ensam.campusconnect.enums.TypeRoleClub;
 import ma.ensam.campusconnect.repositories.AbonnementRepository;
 import ma.ensam.campusconnect.repositories.AdhesionRepository;
 import ma.ensam.campusconnect.repositories.RoleClubRepository;
@@ -15,6 +14,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 
+/** Consultation et mise à jour du profil (F2). */
 @Service
 public class ProfilService {
 
@@ -38,7 +38,7 @@ public class ProfilService {
 
     private Utilisateur utilisateur(String email) {
         return utilisateurRepository.findByEmail(email)
-                .orElseThrow(() -> new RuntimeException("Utilisateur introuvable"));
+                .orElseThrow(() -> new IllegalArgumentException("Utilisateur introuvable."));
     }
 
     @Transactional(readOnly = true)
@@ -51,12 +51,15 @@ public class ProfilService {
         p.setNom(s.getNom());
         p.setInitiales(s.getInitiales());
         p.setEmail(u.getEmail());
-        p.setPhotoUrl(u.getPhotoUrl() == null || u.getPhotoUrl().isBlank() ? null : u.getPhotoUrl());
-        p.setFollowingCount(abonnementRepository.findByUtilisateurId(u.getId()).size());
-        p.setMembershipCount(adhesionRepository.findByUtilisateurId(u.getId()).stream()
-                .filter(a -> a.getStatut() == StatutAdhesion.ACTIVE)
+        p.setPhotoUrl(s.getPhotoUrl());
+        p.setRoleGlobal(u.getRoleGlobal().name());
+        // Comme les listes affichées, les compteurs ignorent les clubs désactivés.
+        p.setFollowingCount(abonnementRepository.findByUtilisateurId(u.getId()).stream()
+                .filter(a -> a.getClub().isActif())
                 .count());
-        p.setInteractionCount(0);   // branché à l'étape 3 (likes et commentaires)
+        p.setMembershipCount(adhesionRepository.findByUtilisateurId(u.getId()).stream()
+                .filter(a -> a.getStatut() == StatutAdhesion.ACTIVE && a.getClub().isActif())
+                .count());
         return p;
     }
 
@@ -65,17 +68,25 @@ public class ProfilService {
     public List<String> rolesLabels(String email) {
         Utilisateur u = utilisateur(email);
         return roleClubRepository.findByUtilisateurId(u.getId()).stream()
-                .map(r -> (r.getRole() == TypeRoleClub.RESPONSABLE_MEDIA
-                        ? "Responsable média" : "Responsable adhésions")
-                        + " · " + r.getClub().getNom())
+                .map(r -> Affichage.libelleRole(r.getRole()) + " · " + r.getClub().getNom())
                 .toList();
     }
 
     @Transactional
-    public void changerMotDePasse(String email, String actuel, String nouveau, String confirmation) {
-        if (nouveau == null || nouveau.length() < 8) {
-            throw new IllegalArgumentException("Le nouveau mot de passe doit contenir au moins 8 caractères.");
+    public void modifierProfil(String email, String prenom, String nom, String photoUrl) {
+        if (prenom == null || prenom.isBlank() || nom == null || nom.isBlank()) {
+            throw new IllegalArgumentException("Le prénom et le nom sont obligatoires.");
         }
+        Utilisateur u = utilisateur(email);
+        u.setPrenom(Affichage.limiter(prenom.trim(), 100, "Prénom"));
+        u.setNom(Affichage.limiter(nom.trim(), 100, "Nom"));
+        u.setPhotoUrl(Affichage.url(photoUrl, "Photo"));
+        utilisateurRepository.save(u);
+    }
+
+    @Transactional
+    public void changerMotDePasse(String email, String actuel, String nouveau, String confirmation) {
+        UtilisateurService.verifierMotDePasse(nouveau, "Le nouveau mot de passe");
         if (!nouveau.equals(confirmation)) {
             throw new IllegalArgumentException("La confirmation ne correspond pas au nouveau mot de passe.");
         }

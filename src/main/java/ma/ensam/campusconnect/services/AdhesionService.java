@@ -8,114 +8,139 @@ import ma.ensam.campusconnect.enums.StatutAdhesion;
 import ma.ensam.campusconnect.enums.TypeRoleClub;
 import ma.ensam.campusconnect.repositories.AdhesionRepository;
 import ma.ensam.campusconnect.repositories.ClubRepository;
-import ma.ensam.campusconnect.repositories.RoleClubLectureRepository;
+import ma.ensam.campusconnect.repositories.RoleClubRepository;
 import ma.ensam.campusconnect.repositories.UtilisateurRepository;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.util.List;
+import java.time.LocalDateTime;
 import java.util.Optional;
 
+/**
+ * F19 : l'étudiant demande à adhérer (statut EN_ATTENTE).
+ * F15 / F17 : le responsable adhésion ajoute un membre, valide une demande ou désactive une adhésion.
+ */
 @Service
 public class AdhesionService {
 
     private final AdhesionRepository adhesionRepository;
     private final UtilisateurRepository utilisateurRepository;
     private final ClubRepository clubRepository;
-    private final RoleClubLectureRepository roleClubLectureRepository;
+    private final RoleClubRepository roleClubRepository;
 
     public AdhesionService(AdhesionRepository adhesionRepository,
                            UtilisateurRepository utilisateurRepository,
                            ClubRepository clubRepository,
-                           RoleClubLectureRepository roleClubLectureRepository) {
+                           RoleClubRepository roleClubRepository) {
         this.adhesionRepository = adhesionRepository;
         this.utilisateurRepository = utilisateurRepository;
         this.clubRepository = clubRepository;
-        this.roleClubLectureRepository = roleClubLectureRepository;
+        this.roleClubRepository = roleClubRepository;
     }
 
-    public List<Adhesion> getAllAdhesions() {
-        return adhesionRepository.findAll();
-    }
-
-    public Adhesion getAdhesionById(Long id) {
-        return adhesionRepository.findById(id)
-                .orElseThrow(() -> new RuntimeException("Adhésion introuvable"));
-    }
-
-    private Utilisateur utilisateurConnecte(String email) {
+    private Utilisateur utilisateur(String email) {
         return utilisateurRepository.findByEmail(email)
-                .orElseThrow(() -> new RuntimeException("Utilisateur introuvable"));
+                .orElseThrow(() -> new IllegalArgumentException("Utilisateur introuvable."));
     }
 
-    private boolean peutGerer(Utilisateur u, Club club) {
-        return roleClubLectureRepository.existsByUtilisateurIdAndClubIdAndRole(
-                u.getId(),
-                club.getId(),
-                TypeRoleClub.RESPONSABLE_ADHESION
-        );
+    private Club clubActif(Long clubId) {
+        return clubRepository.findById(clubId)
+                .filter(Club::isActif)
+                .orElseThrow(() -> new IllegalArgumentException("Club introuvable."));
     }
 
-    /** L'étudiant demande à rejoindre un club : le statut est TOUJOURS EN_ATTENTE. */
+    private void verifierResponsableAdhesion(Utilisateur u, Long clubId) {
+        if (!roleClubRepository.existsByUtilisateurIdAndClubIdAndRole(
+                u.getId(), clubId, TypeRoleClub.RESPONSABLE_ADHESION)) {
+            throw new AccessDeniedException("Vous n'êtes pas responsable adhésion de ce club.");
+        }
+    }
+
+    /** F19 : demande d'adhésion. Une nouvelle demande est possible après une adhésion INACTIVE. */
     @Transactional
-    public Adhesion demanderAdhesion(String email, Long clubId) {
-        Utilisateur utilisateur = utilisateurConnecte(email);
-        Club club = clubRepository.findById(clubId)
-                .orElseThrow(() -> new RuntimeException("Club introuvable"));
+    public void demanderAdhesion(String email, Long clubId) {
+        Utilisateur u = utilisateur(email);
+        if (u.getRoleGlobal() != RoleGlobal.ETUDIANT) {
+            throw new IllegalArgumentException("Seuls les étudiants peuvent adhérer à un club.");
+        }
+        Club club = clubActif(clubId);
 
-        Optional<Adhesion> existante =
-                adhesionRepository.findByUtilisateurIdAndClubId(utilisateur.getId(), clubId);
-
+        Optional<Adhesion> existante = adhesionRepository.findByUtilisateurIdAndClubId(u.getId(), clubId);
         if (existante.isPresent()) {
             Adhesion a = existante.get();
             if (a.getStatut() != StatutAdhesion.INACTIVE) {
-                throw new RuntimeException("Une demande existe déjà pour ce club");
+                throw new IllegalArgumentException("Une demande ou une adhésion existe déjà pour ce club.");
             }
-            a.setStatut(StatutAdhesion.EN_ATTENTE);   // nouvelle demande après refus ou départ
-            return adhesionRepository.save(a);
+            a.setStatut(StatutAdhesion.EN_ATTENTE);
+            a.setDateAdhesion(LocalDateTime.now());
+            adhesionRepository.save(a);
+            return;
         }
-
         Adhesion adhesion = new Adhesion();
-        adhesion.setUtilisateur(utilisateur);
+        adhesion.setUtilisateur(u);
         adhesion.setClub(club);
         adhesion.setStatut(StatutAdhesion.EN_ATTENTE);
-        return adhesionRepository.save(adhesion);
-    }
-
-    /** Seul un responsable adhésion du club (ou l'admin) peut valider. */
-    @Transactional
-    public void valider(Long adhesionId, String email) {
-        changerStatut(adhesionId, email, StatutAdhesion.ACTIVE);
-    }
-
-    /** Même règle pour refuser. */
-    @Transactional
-    public void refuser(Long adhesionId, String email) {
-        changerStatut(adhesionId, email, StatutAdhesion.INACTIVE);
-    }
-
-    private void changerStatut(Long adhesionId, String email, StatutAdhesion nouveauStatut) {
-        Utilisateur acteur = utilisateurConnecte(email);
-        Adhesion adhesion = getAdhesionById(adhesionId);
-
-        if (!peutGerer(acteur, adhesion.getClub())) {
-            throw new AccessDeniedException("Action non autorisée");
-        }
-        adhesion.setStatut(nouveauStatut);
         adhesionRepository.save(adhesion);
     }
 
-    /** Supprimer : seulement sa propre adhésion, ou l'admin. */
+    /** F17 : valider une demande (EN_ATTENTE → ACTIVE) ou réactiver une adhésion. */
     @Transactional
-    public void supprimer(Long adhesionId, String email) {
-        Utilisateur acteur = utilisateurConnecte(email);
-        Adhesion adhesion = getAdhesionById(adhesionId);
+    public void valider(Long adhesionId, String emailResponsable) {
+        Adhesion a = adhesionGeree(adhesionId, emailResponsable);
+        a.setStatut(StatutAdhesion.ACTIVE);
+        adhesionRepository.save(a);
+    }
 
-        boolean proprietaire = adhesion.getUtilisateur().getId().equals(acteur.getId());
-        if (!proprietaire && acteur.getRoleGlobal() != RoleGlobal.ADMIN) {
-            throw new AccessDeniedException("Action non autorisée");
+    /** F17 : refuser une demande ou désactiver une adhésion (→ INACTIVE). */
+    @Transactional
+    public void desactiver(Long adhesionId, String emailResponsable) {
+        Adhesion a = adhesionGeree(adhesionId, emailResponsable);
+        // Règle du livrable : un responsable reste membre actif de son club.
+        if (roleClubRepository.existsByUtilisateurIdAndClubId(
+                a.getUtilisateur().getId(), a.getClub().getId())) {
+            throw new IllegalArgumentException(
+                    "Cet étudiant est responsable du club : l'administrateur doit d'abord retirer son rôle.");
         }
-        adhesionRepository.delete(adhesion);
+        a.setStatut(StatutAdhesion.INACTIVE);
+        adhesionRepository.save(a);
+    }
+
+    /** F15 : ajouter directement un étudiant comme membre actif. */
+    @Transactional
+    public void ajouterMembre(Long clubId, Long utilisateurId, String emailResponsable) {
+        Utilisateur responsable = utilisateur(emailResponsable);
+        verifierResponsableAdhesion(responsable, clubId);
+        Utilisateur etudiant = utilisateurRepository.findById(utilisateurId)
+                .filter(x -> x.getRoleGlobal() == RoleGlobal.ETUDIANT)
+                .orElseThrow(() -> new IllegalArgumentException("Étudiant introuvable."));
+        activerAdhesion(etudiant, clubActif(clubId));
+    }
+
+    /**
+     * Crée ou active l'adhésion d'un étudiant (utilisé aussi lors de l'attribution d'un rôle :
+     * « un responsable devient automatiquement membre actif de son club »).
+     */
+    @Transactional
+    public void activerAdhesion(Utilisateur etudiant, Club club) {
+        Adhesion a = adhesionRepository.findByUtilisateurIdAndClubId(etudiant.getId(), club.getId())
+                .orElseGet(() -> {
+                    Adhesion n = new Adhesion();
+                    n.setUtilisateur(etudiant);
+                    n.setClub(club);
+                    return n;
+                });
+        a.setStatut(StatutAdhesion.ACTIVE);
+        adhesionRepository.save(a);
+    }
+
+    private Adhesion adhesionGeree(Long adhesionId, String emailResponsable) {
+        Adhesion a = adhesionRepository.findById(adhesionId)
+                .orElseThrow(() -> new IllegalArgumentException("Adhésion introuvable."));
+        verifierResponsableAdhesion(utilisateur(emailResponsable), a.getClub().getId());
+        if (!a.getClub().isActif()) {
+            throw new IllegalArgumentException("Ce club est désactivé.");
+        }
+        return a;
     }
 }

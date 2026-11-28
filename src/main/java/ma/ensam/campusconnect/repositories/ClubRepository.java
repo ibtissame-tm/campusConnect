@@ -3,17 +3,15 @@ package ma.ensam.campusconnect.repositories;
 import ma.ensam.campusconnect.entities.Club;
 import org.springframework.data.jpa.repository.JpaRepository;
 
-import java.util.Optional;
+import java.util.List;
 
-
-public interface ClubRepository extends JpaRepository<Club,Long> {
-    Optional<Club> findById(long id);
-    Optional<Club> findByNom(String name);
-
+public interface ClubRepository extends JpaRepository<Club, Long> {
 
     boolean existsByNom(String nom);
-    
 
+    boolean existsByNomAndIdNot(String nom, Long id);
 
+    List<Club> findByActifTrueOrderByNomAsc();
 
+    List<Club> findAllByOrderByNomAsc();
 }

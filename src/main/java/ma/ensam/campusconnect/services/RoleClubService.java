@@ -3,6 +3,7 @@ package ma.ensam.campusconnect.services;
 import ma.ensam.campusconnect.entities.Club;
 import ma.ensam.campusconnect.entities.RoleClub;
 import ma.ensam.campusconnect.entities.Utilisateur;
+import ma.ensam.campusconnect.enums.RoleGlobal;
 import ma.ensam.campusconnect.enums.TypeRoleClub;
 import ma.ensam.campusconnect.repositories.ClubRepository;
 import ma.ensam.campusconnect.repositories.RoleClubRepository;
@@ -10,71 +11,57 @@ import ma.ensam.campusconnect.repositories.UtilisateurRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.util.List;
-
+/** F5 : l'administrateur principal attribue (ou retire) un rôle dans un club. */
 @Service
 public class RoleClubService {
 
     private final RoleClubRepository roleClubRepository;
     private final UtilisateurRepository utilisateurRepository;
     private final ClubRepository clubRepository;
+    private final AdhesionService adhesionService;
 
     public RoleClubService(RoleClubRepository roleClubRepository,
                            UtilisateurRepository utilisateurRepository,
-                           ClubRepository clubRepository) {
+                           ClubRepository clubRepository,
+                           AdhesionService adhesionService) {
         this.roleClubRepository = roleClubRepository;
         this.utilisateurRepository = utilisateurRepository;
         this.clubRepository = clubRepository;
-    }
-
-    public List<RoleClub> getAllRoles() {
-        return roleClubRepository.findAll();
-    }
-    public List<Utilisateur> getEtudiants() {
-        return utilisateurRepository.findAll()
-                .stream()
-                .filter(u -> u.getRoleGlobal() == ma.ensam.campusconnect.enums.RoleGlobal.ETUDIANT)
-                .toList();
-    }
-
-    public List<Club> getClubs() {
-        return clubRepository.findAll();
-    }
-
-    public RoleClub getRoleById(Long id) {
-        return roleClubRepository.findById(id)
-                .orElseThrow(() -> new RuntimeException("Rôle introuvable"));
+        this.adhesionService = adhesionService;
     }
 
     @Transactional
     public RoleClub attribuerRole(Long utilisateurId, Long clubId, TypeRoleClub role) {
-
-        // Vérifier si l'utilisateur possède déjà ce rôle dans ce club
-        if (roleClubRepository.existsByUtilisateurIdAndClubIdAndRole(
-                utilisateurId, clubId, role)) {
-            throw new IllegalArgumentException(
-                    "Cet utilisateur possède déjà ce rôle dans ce club."
-            );
+        if (role == null) {
+            throw new IllegalArgumentException("Choisissez un rôle.");
         }
-
-        // Récupérer l'utilisateur
+        if (roleClubRepository.existsByUtilisateurIdAndClubIdAndRole(utilisateurId, clubId, role)) {
+            throw new IllegalArgumentException("Cet utilisateur possède déjà ce rôle dans ce club.");
+        }
         Utilisateur utilisateur = utilisateurRepository.findById(utilisateurId)
-                .orElseThrow(() -> new RuntimeException("Utilisateur introuvable"));
-
-        // Récupérer le club
+                .orElseThrow(() -> new IllegalArgumentException("Utilisateur introuvable."));
+        if (utilisateur.getRoleGlobal() != RoleGlobal.ETUDIANT) {
+            throw new IllegalArgumentException("Un rôle de club ne peut être attribué qu'à un étudiant.");
+        }
         Club club = clubRepository.findById(clubId)
-                .orElseThrow(() -> new RuntimeException("Club introuvable"));
+                .orElseThrow(() -> new IllegalArgumentException("Club introuvable."));
 
-        // Créer l'attribution du rôle
         RoleClub roleClub = new RoleClub();
         roleClub.setUtilisateur(utilisateur);
         roleClub.setClub(club);
         roleClub.setRole(role);
+        RoleClub enregistre = roleClubRepository.save(roleClub);
 
-        return roleClubRepository.save(roleClub);
+        // Règle du livrable : un responsable devient automatiquement membre actif de son club.
+        adhesionService.activerAdhesion(utilisateur, club);
+        return enregistre;
     }
 
-    public void deleteRole(Long id) {
-        roleClubRepository.deleteById(id);
+    /** Retire le rôle (l'adhésion reste active : le responsable adhésion pourra la désactiver). */
+    @Transactional
+    public void retirerRole(Long id) {
+        RoleClub r = roleClubRepository.findById(id)
+                .orElseThrow(() -> new IllegalArgumentException("Rôle introuvable."));
+        roleClubRepository.delete(r);
     }
 }

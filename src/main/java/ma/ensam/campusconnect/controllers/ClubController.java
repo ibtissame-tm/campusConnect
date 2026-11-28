@@ -9,9 +9,12 @@ import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.servlet.mvc.support.RedirectAttributes;
 
+import java.net.URI;
 import java.util.List;
 
+/** F7 (liste et page d'un club), F12 (suivre), F19 (demander à adhérer). */
 @Controller
 @RequestMapping("/clubs")
 public class ClubController {
@@ -47,6 +50,7 @@ public class ClubController {
         int debut = (pageCourante - 1) * TAILLE_PAGE;
         int fin = Math.min(debut + TAILLE_PAGE, tous.size());
 
+        model.addAttribute("activePage", "clubs");
         model.addAttribute("clubs", tous.subList(debut, fin));
         model.addAttribute("q", q);
         model.addAttribute("filter", filter);
@@ -58,10 +62,11 @@ public class ClubController {
 
     @GetMapping("/{id}")
     public String detail(@PathVariable Long id, Authentication auth, Model model) {
-        ClubView club = clubAffichageService.detail(auth.getName(), id);
-        model.addAttribute("club", club);
-        model.addAttribute("posts", publicationAffichageService.duClub(auth.getName(), id));
-        model.addAttribute("isMember", "ACTIVE".equals(club.getMembershipStatus()));
+        String email = auth.getName();
+        model.addAttribute("activePage", "clubs");
+        model.addAttribute("club", clubAffichageService.detail(email, id));
+        model.addAttribute("posts", publicationAffichageService.duClub(email, id));
+        model.addAttribute("canSeePrivate", publicationAffichageService.peutVoirPrivees(email, id));
         return "club/detail";
     }
 
@@ -80,16 +85,28 @@ public class ClubController {
     }
 
     @PostMapping("/{id}/join")
-    public String rejoindre(@PathVariable Long id, Authentication auth) {
-        adhesionService.demanderAdhesion(auth.getName(), id);   // toujours EN_ATTENTE
+    public String rejoindre(@PathVariable Long id, Authentication auth, RedirectAttributes ra) {
+        adhesionService.demanderAdhesion(auth.getName(), id);   // statut EN_ATTENTE
+        ra.addFlashAttribute("success", "Votre demande d'adhésion a été envoyée au responsable adhésion.");
         return "redirect:/clubs/" + id;
     }
 
-    /** Revient sur la page club si on venait de là, sinon sur la liste. */
+    /**
+     * Revient sur la page d'où l'on vient (page club, accueil ou liste des clubs),
+     * en gardant les paramètres : recherche, filtre, tri et page de la liste.
+     */
     private String retour(String referer, Long id) {
-        String pageClub = "/clubs/" + id;
-        return (referer != null && referer.endsWith(pageClub))
-                ? "redirect:" + pageClub
-                : "redirect:/clubs";
+        if (referer != null) {
+            try {
+                URI origine = URI.create(referer);
+                String chemin = origine.getRawPath();
+                String requete = origine.getRawQuery() == null ? "" : "?" + origine.getRawQuery();
+                if (("/clubs/" + id).equals(chemin)) return "redirect:/clubs/" + id;
+                if ("/home".equals(chemin) || "/clubs".equals(chemin)) return "redirect:" + chemin + requete;
+            } catch (IllegalArgumentException e) {
+                // Referer illisible : on revient à la liste.
+            }
+        }
+        return "redirect:/clubs";
     }
 }

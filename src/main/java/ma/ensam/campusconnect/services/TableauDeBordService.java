@@ -15,6 +15,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.util.*;
 import java.util.stream.Collectors;
 
+/** Données de la page d'accueil et du profil de l'étudiant. */
 @Service
 public class TableauDeBordService {
 
@@ -38,14 +39,19 @@ public class TableauDeBordService {
 
     private Utilisateur utilisateur(String email) {
         return utilisateurRepository.findByEmail(email)
-                .orElseThrow(() -> new RuntimeException("Utilisateur introuvable"));
+                .orElseThrow(() -> new IllegalArgumentException("Utilisateur introuvable."));
     }
 
     @Transactional(readOnly = true)
     public Map<String, Long> stats(String email) {
         Utilisateur u = utilisateur(email);
-        long suivis = abonnementRepository.findByUtilisateurId(u.getId()).size();
-        List<Adhesion> adhesions = adhesionRepository.findByUtilisateurId(u.getId());
+        // Comme les listes affichées, les compteurs ignorent les clubs désactivés.
+        long suivis = abonnementRepository.findByUtilisateurId(u.getId()).stream()
+                .filter(a -> a.getClub().isActif())
+                .count();
+        List<Adhesion> adhesions = adhesionRepository.findByUtilisateurId(u.getId()).stream()
+                .filter(a -> a.getClub().isActif())
+                .toList();
         long actives = adhesions.stream().filter(a -> a.getStatut() == StatutAdhesion.ACTIVE).count();
         long enAttente = adhesions.stream().filter(a -> a.getStatut() == StatutAdhesion.EN_ATTENTE).count();
         return Map.of(
@@ -54,7 +60,7 @@ public class TableauDeBordService {
                 "pendingCount", enAttente);
     }
 
-    /** Les 3 clubs les plus suivis que je ne suis pas encore. */
+    /** Les 3 clubs actifs les plus suivis que l'étudiant ne suit pas encore. */
     @Transactional(readOnly = true)
     public List<ClubView> recommandes(String email) {
         Utilisateur u = utilisateur(email);
@@ -62,13 +68,11 @@ public class TableauDeBordService {
                 .map(a -> a.getClub().getId())
                 .collect(Collectors.toSet());
 
-        return clubRepository.findAll().stream()
-                .filter(Club::isActive)
+        return clubRepository.findByActifTrueOrderByNomAsc().stream()
                 .filter(c -> !suivis.contains(c.getId()))
                 .map(c -> {
                     ClubView v = ClubView.leger(c);
                     v.setFollowersCount(abonnementRepository.countByClubId(c.getId()));
-                    v.setFollowedByMe(false);
                     return v;
                 })
                 .sorted(Comparator.comparingLong(ClubView::getFollowersCount).reversed())
@@ -79,17 +83,15 @@ public class TableauDeBordService {
     @Transactional(readOnly = true)
     public List<MembershipView> memberships(String email) {
         Utilisateur u = utilisateur(email);
-
         Map<Long, String> roles = new HashMap<>();
         for (RoleClub r : roleClubRepository.findByUtilisateurId(u.getId())) {
-            roles.putIfAbsent(r.getClub().getId(), r.getRole().name());
+            roles.merge(r.getClub().getId(), r.getRole().name(), (a, b) -> a + "," + b);
         }
-
         List<MembershipView> resultat = new ArrayList<>();
         for (Adhesion a : adhesionRepository.findByUtilisateurId(u.getId())) {
-            String statut = a.getStatut() == null ? "EN_ATTENTE" : a.getStatut().name();
-            resultat.add(new MembershipView(
-                    ClubView.leger(a.getClub()), statut, roles.get(a.getClub().getId())));
+            if (!a.getClub().isActif()) continue;
+            resultat.add(new MembershipView(ClubView.leger(a.getClub()),
+                    a.getStatut().name(), roles.get(a.getClub().getId())));
         }
         return resultat;
     }
@@ -99,7 +101,7 @@ public class TableauDeBordService {
         Utilisateur u = utilisateur(email);
         return abonnementRepository.findByUtilisateurId(u.getId()).stream()
                 .map(Abonnement::getClub)
-                .filter(Club::isActive)
+                .filter(Club::isActif)
                 .map(c -> {
                     ClubView v = ClubView.leger(c);
                     v.setFollowersCount(abonnementRepository.countByClubId(c.getId()));

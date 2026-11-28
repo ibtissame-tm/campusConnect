@@ -1,21 +1,16 @@
 <!DOCTYPE html>
 <!--
   Emplacement : src/main/resources/templates/club/management.html
-  Controller  : @GetMapping("/club-management")  (paramètre facultatif ?club=id si l'étudiant gère plusieurs clubs)
-  Accès       : étudiants ayant le rôle RESPONSABLE_MEDIA et/ou RESPONSABLE_ADHESION dans un club où ils sont membres ACTIFS.
-  POST        : /club-management/requests/{id}/accept | /refuse               (RESPONSABLE_ADHESION)
-                /club-management/posts  (multipart)                           (RESPONSABLE_MEDIA)
-                /club-management/posts/{id}/visibility | /delete              (RESPONSABLE_MEDIA)
-  Modèle (en plus des attributs communs) :
-    managedClubs           : liste [{id, nom}] des clubs gérés (un sélecteur s'affiche s'il y en a plusieurs)
-    club                   : id, nom, initiales, colorIndex, followersCount, membersCount, pendingCount, postsCount
-    roleLabel              : "Responsable média" | "Responsable adhésions" | "Responsable média et adhésions"
-    canManageMemberships   : true si RESPONSABLE_ADHESION
-    canManagePosts         : true si RESPONSABLE_MEDIA
-    requests               : id, nom, initiales, filiere, annee, dateDemande          (demandes EN_ATTENTE)
-    members                : nom, initiales, filiere, statut (ACTIVE|INACTIVE|EN_ATTENTE), role (null|RESPONSABLE_*), depuis
-    clubPosts              : id, titre, type, visibilite, datePublication, likesCount, commentsCount
-  IMPORTANT : vérifie aussi les rôles côté Java (Service / @PreAuthorize) : th:if ne fait que masquer l'interface.
+  Controller  : GestionClubController  @GetMapping("/club-management")  (paramètre ?club=id si plusieurs clubs gérés)
+  Responsable média    : F8 page du club, F9 publier, F10 modifier/supprimer, F11 visibilité, F13 abonnés
+  Responsable adhésion : F15 ajouter un membre, F16 liste des membres, F17 valider / désactiver
+  Modèle :
+    managedClubs, club (id, nom, description, logoUrl, coverUrl, initiales, colorIndex,
+                        followersCount, membersCount, pendingCount, postsCount),
+    roleLabel, canManagePosts, canManageMemberships,
+    requests, members, addableStudents   (si responsable adhésion)
+    clubPosts, followers                 (si responsable média)
+  Les droits sont aussi vérifiés côté Java (services) : th:if ne fait que masquer l'interface.
 -->
 <html lang="fr" xmlns:th="http://www.thymeleaf.org">
 <head th:replace="~{fragments/layout :: head('Gestion du club')}"></head>
@@ -31,93 +26,58 @@
     <main class="content">
       <div class="page-head reveal">
         <div style="display:flex;gap:16px;align-items:center">
-          <span class="club-logo c1" th:class="'club-logo c' + ${club.colorIndex}" style="width:54px;height:54px;border-radius:16px" th:text="${club.initiales}">AI</span>
-          <div><h1 th:text="'Gestion · ' + ${club.nom}">Gestion · AI &amp; Data Club</h1><p>Espace réservé aux responsables du club.</p></div>
+          <span th:class="'club-logo c' + ${club.colorIndex}" style="width:54px;height:54px;border-radius:16px">
+            <img th:if="${club.logoUrl}" th:src="@{${club.logoUrl}}" th:alt="${club.nom}" style="width:100%;height:100%;border-radius:16px;object-fit:cover">
+            <span th:unless="${club.logoUrl}" th:text="${club.initiales}">AI</span>
+          </span>
+          <div><h1 th:text="'Gestion · ' + ${club.nom}">Gestion · Club</h1>
+            <p>Votre rôle : <b th:text="${roleLabel}">Responsable</b> · <a class="link-more" th:href="@{/clubs/{id}(id=${club.id})}">Voir la page publique</a></p></div>
         </div>
-        <form th:if="${#lists.size(managedClubs) > 1}" th:action="@{/club-management}" action="#" method="get">
+        <form th:if="${#lists.size(managedClubs) > 1}" th:action="@{/club-management}" method="get">
           <select class="input" name="club" onchange="this.form.submit()" aria-label="Choisir un club">
-            <option th:each="c : ${managedClubs}" th:value="${c.id}" th:text="${c.nom}" th:selected="${c.id == club.id}">AI &amp; Data Club</option>
+            <option th:each="c : ${managedClubs}" th:value="${c.id}" th:text="${c.nom}" th:selected="${c.id == club.id}">Club</option>
           </select>
         </form>
       </div>
 
-      <div class="alert alert-info reveal">
-        <svg class="icon"><use href="#i-shield"/></svg>
-        <span>Votre rôle : <b th:text="${roleLabel}">Responsable média et adhésions</b>. Les actions disponibles dépendent de ce rôle.</span>
-      </div>
+      <th:block th:replace="~{fragments/layout :: flash}"></th:block>
 
       <section class="stats-4 reveal">
-        <div class="card stat"><span class="stat-ico"><svg class="icon"><use href="#i-heart"/></svg></span><div><strong th:text="${club.followersCount}">538</strong><span>Abonnés</span></div></div>
-        <div class="card stat"><span class="stat-ico"><svg class="icon"><use href="#i-users"/></svg></span><div><strong th:text="${club.membersCount}">52</strong><span>Membres actifs</span></div></div>
-        <div class="card stat"><span class="stat-ico"><svg class="icon"><use href="#i-clock"/></svg></span><div><strong th:text="${club.pendingCount}">3</strong><span>Demandes en attente</span></div></div>
-        <div class="card stat"><span class="stat-ico"><svg class="icon"><use href="#i-message"/></svg></span><div><strong th:text="${club.postsCount}">24</strong><span>Publications</span></div></div>
+        <div class="card stat"><span class="stat-ico"><svg class="icon"><use href="#i-heart"/></svg></span><div><strong th:text="${club.followersCount}">0</strong><span>Abonnés</span></div></div>
+        <div class="card stat"><span class="stat-ico"><svg class="icon"><use href="#i-users"/></svg></span><div><strong th:text="${club.membersCount}">0</strong><span>Membres actifs</span></div></div>
+        <div class="card stat"><span class="stat-ico"><svg class="icon"><use href="#i-clock"/></svg></span><div><strong th:text="${club.pendingCount}">0</strong><span>Demandes en attente</span></div></div>
+        <div class="card stat"><span class="stat-ico"><svg class="icon"><use href="#i-message"/></svg></span><div><strong th:text="${club.postsCount}">0</strong><span>Publications</span></div></div>
       </section>
 
-      <div class="tabs reveal" role="tablist" style="justify-self:start">
-        <button type="button" class="tab active" data-tab="requests" data-tab-group="mgmt" th:if="${canManageMemberships}">Demandes d'adhésion</button>
-        <button type="button" class="tab" data-tab="members" data-tab-group="mgmt" th:classappend="${!canManageMemberships} ? 'active'">Membres</button>
-        <button type="button" class="tab" data-tab="posts" data-tab-group="mgmt" th:if="${canManagePosts}">Publications</button>
+      <div class="tabs reveal" role="tablist" style="justify-self:start;flex-wrap:wrap">
+        <th:block th:if="${canManagePosts}">
+          <button type="button" class="tab active" data-tab="posts" data-tab-group="mgmt">Publications</button>
+          <button type="button" class="tab" data-tab="page" data-tab-group="mgmt">Page du club</button>
+          <button type="button" class="tab" data-tab="followers" data-tab-group="mgmt">Abonnés</button>
+        </th:block>
+        <th:block th:if="${canManageMemberships}">
+          <button type="button" class="tab" th:classappend="${!canManagePosts} ? 'active'" data-tab="requests" data-tab-group="mgmt">
+            Demandes <span th:if="${club.pendingCount > 0}" th:text="'(' + ${club.pendingCount} + ')'"></span></button>
+          <button type="button" class="tab" data-tab="members" data-tab-group="mgmt">Membres</button>
+        </th:block>
       </div>
 
-      <!-- ===== Demandes d'adhésion : RESPONSABLE_ADHESION ===== -->
-      <section class="card tab-panel active" data-panel="requests" data-tab-group="mgmt" th:if="${canManageMemberships}">
-        <div class="table-head"><h3>Demandes en attente</h3><span class="badge badge-pending" th:text="${club.pendingCount} + ' en attente'">3 en attente</span></div>
-        <p class="empty" th:if="${#lists.isEmpty(requests)}">Aucune demande en attente.</p>
-        <div class="table-wrap">
-          <table class="table">
-            <thead><tr><th>Étudiant</th><th>Filière</th><th>Demande</th><th></th></tr></thead>
-            <tbody>
-              <tr th:each="r : ${requests}">
-                <td><div class="person"><span class="avatar avatar-sm" th:text="${r.initiales}">HR</span><div><strong th:text="${r.nom}">Hamza Raji</strong></div></div></td>
-                <td><span th:text="${r.filiere}">Génie industriel</span> · <span th:text="${r.annee}">1ère année</span></td>
-                <td th:text="${r.dateDemande}">Il y a 2 h</td>
-                <td><div class="row-actions">
-                  <form th:action="@{/club-management/requests/{id}/refuse(id=${r.id})}" action="#" method="post"><button class="btn btn-sm btn-danger-soft" type="submit">Refuser</button></form>
-                  <form th:action="@{/club-management/requests/{id}/accept(id=${r.id})}" action="#" method="post"><button class="btn btn-sm btn-primary" type="submit">Accepter</button></form>
-                </div></td>
-              </tr>
-              <tr th:remove="all"><td><div class="person"><span class="avatar avatar-sm">LM</span><div><strong>Lina Mouline</strong></div></div></td><td>IA &amp; Informatique · 1ère année</td><td>Hier</td>
-                <td><div class="row-actions"><button class="btn btn-sm btn-danger-soft" type="button">Refuser</button><button class="btn btn-sm btn-primary" type="button">Accepter</button></div></td></tr>
-              <tr th:remove="all"><td><div class="person"><span class="avatar avatar-sm">OT</span><div><strong>Omar Tazi</strong></div></div></td><td>Génie mécanique · 2ème année</td><td>Il y a 2 jours</td>
-                <td><div class="row-actions"><button class="btn btn-sm btn-danger-soft" type="button">Refuser</button><button class="btn btn-sm btn-primary" type="button">Accepter</button></div></td></tr>
-            </tbody>
-          </table>
-        </div>
-      </section>
+      <!-- =====================================================================
+           RESPONSABLE MÉDIA
+           ===================================================================== -->
 
-      <!-- ===== Liste des membres ===== -->
-      <section class="card tab-panel" data-panel="members" data-tab-group="mgmt" th:classappend="${!canManageMemberships} ? 'active'">
-        <div class="table-head"><h3>Membres du club</h3></div>
-        <div class="table-wrap">
-          <table class="table">
-            <thead><tr><th>Étudiant</th><th>Filière</th><th>Statut</th><th>Rôle</th><th>Depuis</th></tr></thead>
-            <tbody>
-              <tr th:each="m : ${members}">
-                <td><div class="person"><span class="avatar avatar-sm" th:text="${m.initiales}">YK</span><div><strong th:text="${m.nom}">Youssef Kabbaj</strong></div></div></td>
-                <td th:text="${m.filiere}">IA &amp; Informatique</td>
-                <td><span class="badge badge-active" th:class="'badge ' + (${m.statut == 'ACTIVE'} ? 'badge-active' : (${m.statut == 'EN_ATTENTE'} ? 'badge-pending' : 'badge-inactive'))"
-                          th:text="${m.statut == 'ACTIVE'} ? 'Active' : (${m.statut == 'EN_ATTENTE'} ? 'En attente' : 'Inactive')">Active</span></td>
-                <td><span class="badge badge-role" th:if="${m.role != null}" th:text="${m.role == 'RESPONSABLE_MEDIA'} ? 'Responsable média' : 'Responsable adhésions'">Responsable média</span>
-                    <span th:unless="${m.role != null}" style="color:var(--muted)">Membre</span></td>
-                <td th:text="${m.depuis}">Sept. 2026</td>
-              </tr>
-              <tr th:remove="all"><td><div class="person"><span class="avatar avatar-sm">SB</span><div><strong>Salma Benali</strong></div></div></td><td>IA &amp; Informatique</td><td><span class="badge badge-active">Active</span></td><td><span class="badge badge-role">Responsable adhésions</span></td><td>Sept. 2026</td></tr>
-              <tr th:remove="all"><td><div class="person"><span class="avatar avatar-sm">IE</span><div><strong>Ibtissame El-Jezzar</strong></div></div></td><td>Génie industriel</td><td><span class="badge badge-active">Active</span></td><td><span style="color:var(--muted)">Membre</span></td><td>Oct. 2026</td></tr>
-              <tr th:remove="all"><td><div class="person"><span class="avatar avatar-sm">AB</span><div><strong>Aya Bellous</strong></div></div></td><td>Génie mécanique</td><td><span class="badge badge-inactive">Inactive</span></td><td><span style="color:var(--muted)">Membre</span></td><td>Juin 2026</td></tr>
-            </tbody>
-          </table>
-        </div>
-      </section>
-
-      <!-- ===== Publications officielles : RESPONSABLE_MEDIA ===== -->
-      <section class="tab-panel" data-panel="posts" data-tab-group="mgmt" th:if="${canManagePosts}">
+      <!-- F9 / F10 / F11 : publications -->
+      <section class="tab-panel active" data-panel="posts" data-tab-group="mgmt" th:if="${canManagePosts}">
         <div class="layout-2" style="align-items:start">
           <div class="card compose">
-            <h3>Nouvelle publication officielle</h3>
-            <form class="form-stack" style="margin-top:0" th:action="@{/club-management/posts}" action="#" method="post" enctype="multipart/form-data">
-              <input type="hidden" name="clubId" th:value="${club.id}" value="1">
-              <div class="field"><label for="titre">Titre</label><input class="input" id="titre" name="titre" maxlength="120" required placeholder="Ex. Résultats du hackathon"></div>
-              <div class="field"><label for="contenu">Contenu</label><textarea class="input" id="contenu" name="contenu" required placeholder="Écrivez votre publication…"></textarea></div>
+            <h3>Nouvelle publication</h3>
+            <form class="form-stack" style="margin-top:0" th:action="@{/club-management/{id}/posts(id=${club.id})}" method="post">
+              <div class="field"><label for="contenu">Contenu</label>
+                <textarea class="input" id="contenu" name="contenu" required rows="5" maxlength="10000"
+                          placeholder="Première ligne = titre affiché&#10;Puis le texte de la publication…"></textarea>
+                <span class="hint">La première ligne est affichée comme titre.</span></div>
+              <div class="field"><label for="imageUrl">Image (URL, facultatif)</label>
+                <input class="input" id="imageUrl" name="imageUrl" maxlength="255" placeholder="/images/publications/… ou https://…"></div>
               <div class="grid-2">
                 <div class="field"><label>Type</label>
                   <div class="radio-cards">
@@ -127,40 +87,172 @@
                 <div class="field"><label>Visibilité</label>
                   <div class="radio-cards">
                     <div class="radio-card"><input type="radio" id="v1" name="visibilite" value="PUBLIQUE" checked><label for="v1"><svg class="icon icon-sm"><use href="#i-globe"/></svg> Publique</label></div>
-                    <div class="radio-card"><input type="radio" id="v2" name="visibilite" value="PRIVEE"><label for="v2"><svg class="icon icon-sm"><use href="#i-lock"/></svg> Membres</label></div>
+                    <div class="radio-card"><input type="radio" id="v2" name="visibilite" value="PRIVEE"><label for="v2"><svg class="icon icon-sm"><use href="#i-lock"/></svg> Privée</label></div>
                   </div></div>
               </div>
-              <div class="field"><label for="image">Image (facultatif)</label><input class="input" id="image" name="image" type="file" accept="image/*"></div>
               <div class="form-actions" style="margin-top:0"><button class="btn btn-primary" type="submit">Publier</button></div>
             </form>
           </div>
           <aside class="side">
             <section class="card card-pad"><div class="card-title"><h3>Visibilité</h3></div>
-              <p class="hint"><b>Publique</b> : visible par tous les étudiants connectés.<br><b>Membres</b> : visible uniquement par les membres actifs du club.</p></section>
+              <p class="hint"><b>Publique</b> : visible par tous les étudiants connectés (et dans le fil des abonnés).<br><br>
+                <b>Privée</b> : visible uniquement par les membres actifs du club, ses responsables et l'administrateur.</p></section>
           </aside>
         </div>
 
-        <div class="card" style="margin-top:20px">
+        <div class="card section-gap">
           <div class="table-head"><h3>Publications du club</h3></div>
-          <div class="table-wrap">
+          <p class="empty card-pad" th:if="${#lists.isEmpty(clubPosts)}">Aucune publication pour le moment.</p>
+          <div class="table-wrap" th:unless="${#lists.isEmpty(clubPosts)}">
             <table class="table">
-              <thead><tr><th>Publication</th><th>Type</th><th>Visibilité</th><th>Interactions</th><th></th></tr></thead>
+              <thead><tr><th>Publication</th><th>Type</th><th>Visibilité</th><th></th></tr></thead>
               <tbody>
                 <tr th:each="p : ${clubPosts}">
-                  <td><strong th:text="${p.titre}">Data Challenge : lancement</strong><br><span class="hint" th:text="${p.datePublication}">Il y a 2 h</span></td>
-                  <td><span class="badge badge-comp" th:class="'badge ' + (${p.type == 'COMPETITION'} ? 'badge-comp' : 'badge-news')" th:text="${p.type == 'COMPETITION'} ? 'Compétition' : 'Actualité'">Compétition</span></td>
-                  <td><span class="badge badge-public" th:class="'badge ' + (${p.visibilite == 'PRIVEE'} ? 'badge-private' : 'badge-public')" th:text="${p.visibilite == 'PRIVEE'} ? 'Membres' : 'Publique'">Publique</span></td>
-                  <td>♥ <span th:text="${p.likesCount}">48</span> · 💬 <span th:text="${p.commentsCount}">12</span></td>
+                  <td class="cell-text">
+                    <strong th:text="${p.titre}">Titre</strong>
+                    <span class="hint" th:text="${p.datePublication} + (${p.modifiee} ? ' · modifiée' : '')">Il y a 2 h</span>
+                    <!-- F10 : modifier -->
+                    <details class="edit-box">
+                      <summary><svg class="icon icon-sm"><use href="#i-edit"/></svg> Modifier</summary>
+                      <form class="form-stack" th:action="@{/club-management/{c}/posts/{id}/edit(c=${club.id},id=${p.id})}" method="post">
+                        <div class="field"><label>Contenu</label><textarea class="input" name="contenu" rows="4" maxlength="10000" required th:text="${p.contenu}"></textarea></div>
+                        <div class="field"><label>Image (URL)</label><input class="input" name="imageUrl" maxlength="255" th:value="${p.imageUrl}"></div>
+                        <div class="grid-2">
+                          <div class="field"><label>Type</label>
+                            <select class="input" name="type">
+                              <option value="ACTUALITE" th:selected="${p.type == 'ACTUALITE'}">Actualité</option>
+                              <option value="COMPETITION" th:selected="${p.type == 'COMPETITION'}">Compétition</option>
+                            </select></div>
+                          <div class="field"><label>Visibilité</label>
+                            <select class="input" name="visibilite">
+                              <option value="PUBLIQUE" th:selected="${p.visibilite == 'PUBLIQUE'}">Publique</option>
+                              <option value="PRIVEE" th:selected="${p.visibilite == 'PRIVEE'}">Privée</option>
+                            </select></div>
+                        </div>
+                        <div class="form-actions" style="margin-top:0"><button class="btn btn-primary btn-sm" type="submit">Enregistrer</button></div>
+                      </form>
+                    </details>
+                  </td>
+                  <td><span th:class="'badge ' + (${p.type == 'COMPETITION'} ? 'badge-comp' : 'badge-news')" th:text="${p.type == 'COMPETITION'} ? 'Compétition' : 'Actualité'">Actualité</span></td>
+                  <td><span th:class="'badge ' + (${p.visibilite == 'PRIVEE'} ? 'badge-private' : 'badge-public')" th:text="${p.visibilite == 'PRIVEE'} ? 'Privée' : 'Publique'">Publique</span></td>
                   <td><div class="row-actions">
-                    <form th:action="@{/club-management/posts/{id}/visibility(id=${p.id})}" action="#" method="post"><button class="btn btn-sm btn-outline" type="submit">Changer la visibilité</button></form>
-                    <form th:action="@{/club-management/posts/{id}/delete(id=${p.id})}" action="#" method="post" onsubmit="return confirm('Supprimer cette publication ?')"><button class="btn btn-sm btn-danger-soft" type="submit">Supprimer</button></form>
+                    <form th:action="@{/club-management/{c}/posts/{id}/delete(c=${club.id},id=${p.id})}" method="post" data-confirm-msg="Supprimer définitivement cette publication ?">
+                      <button class="btn btn-sm btn-danger-soft" type="submit">Supprimer</button></form>
                   </div></td>
                 </tr>
-                <tr th:remove="all"><td><strong>Retour sur l'atelier Arduino</strong><br><span class="hint">Hier</span></td><td><span class="badge badge-news">Actualité</span></td><td><span class="badge badge-private">Membres</span></td><td>♥ 21 · 💬 1</td>
-                  <td><div class="row-actions"><button class="btn btn-sm btn-outline" type="button">Changer la visibilité</button><button class="btn btn-sm btn-danger-soft" type="button">Supprimer</button></div></td></tr>
               </tbody>
             </table>
           </div>
+        </div>
+      </section>
+
+      <!-- F8 : page du club -->
+      <section class="card settings-card tab-panel" data-panel="page" data-tab-group="mgmt" th:if="${canManagePosts}">
+        <h2>Page du club</h2><p class="sub">Description, logo et image de couverture affichés sur la page publique. Le nom du club est géré par l'administration.</p>
+        <form th:action="@{/club-management/{id}/page(id=${club.id})}" method="post">
+          <div class="form-grid">
+            <div class="field col-span"><label for="desc">Description</label>
+              <textarea class="input" id="desc" name="description" rows="4" maxlength="5000" th:text="${club.description}"></textarea></div>
+            <div class="field"><label for="logo">Logo (URL)</label>
+              <input class="input" id="logo" name="logoUrl" maxlength="255" th:value="${club.logoUrl}" placeholder="/images/clubs/…"></div>
+            <div class="field"><label for="cover">Image de couverture (URL)</label>
+              <input class="input" id="cover" name="couvertureUrl" maxlength="255" th:value="${club.coverUrl}" placeholder="/images/clubs/…"></div>
+          </div>
+          <div class="form-actions"><button class="btn btn-primary" type="submit">Enregistrer la page</button></div>
+        </form>
+      </section>
+
+      <!-- F13 : abonnés -->
+      <section class="card tab-panel" data-panel="followers" data-tab-group="mgmt" th:if="${canManagePosts}">
+        <div class="table-head"><h3>Abonnés du club</h3><span class="badge" th:text="${#lists.size(followers)} + ' abonnés'">0 abonnés</span></div>
+        <p class="empty card-pad" th:if="${#lists.isEmpty(followers)}">Personne ne suit encore ce club.</p>
+        <div class="table-wrap" th:unless="${#lists.isEmpty(followers)}">
+          <table class="table">
+            <thead><tr><th>Étudiant</th><th>E-mail</th><th>Abonné depuis</th></tr></thead>
+            <tbody>
+              <tr th:each="f : ${followers}">
+                <td><div class="person"><span class="avatar avatar-sm" th:text="${f.initiales}">AB</span><strong th:text="${f.nom}">Nom</strong></div></td>
+                <td th:text="${f.email}">email</td>
+                <td th:text="${f.date}">01/10/2026</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- =====================================================================
+           RESPONSABLE ADHÉSION
+           ===================================================================== -->
+
+      <!-- F17 : demandes d'adhésion -->
+      <section class="card tab-panel" th:classappend="${!canManagePosts} ? 'active'" data-panel="requests" data-tab-group="mgmt" th:if="${canManageMemberships}">
+        <div class="table-head"><h3>Demandes en attente</h3><span class="badge badge-pending" th:text="${club.pendingCount} + ' en attente'">0 en attente</span></div>
+        <p class="empty card-pad" th:if="${#lists.isEmpty(requests)}">Aucune demande en attente.</p>
+        <div class="table-wrap" th:unless="${#lists.isEmpty(requests)}">
+          <table class="table">
+            <thead><tr><th>Étudiant</th><th>E-mail</th><th>Demande</th><th></th></tr></thead>
+            <tbody>
+              <tr th:each="r : ${requests}">
+                <td><div class="person"><span class="avatar avatar-sm" th:text="${r.initiales}">HR</span><strong th:text="${r.nom}">Nom</strong></div></td>
+                <td th:text="${r.email}">email</td>
+                <td th:text="${r.date}">Il y a 2 h</td>
+                <td><div class="row-actions">
+                  <form th:action="@{/club-management/{c}/adhesions/{id}/deactivate(c=${club.id},id=${r.id})}" method="post">
+                    <input type="hidden" name="onglet" value="requests">
+                    <button class="btn btn-sm btn-danger-soft" type="submit">Refuser</button></form>
+                  <form th:action="@{/club-management/{c}/adhesions/{id}/accept(c=${club.id},id=${r.id})}" method="post">
+                    <input type="hidden" name="onglet" value="requests">
+                    <button class="btn btn-sm btn-primary" type="submit">Valider</button></form>
+                </div></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- F15 / F16 / F17 : membres -->
+      <section class="card tab-panel" data-panel="members" data-tab-group="mgmt" th:if="${canManageMemberships}">
+        <div class="table-head"><h3>Membres du club</h3></div>
+
+        <!-- F15 : ajouter un étudiant comme membre -->
+        <form class="inline-form card-pad" th:action="@{/club-management/{id}/members(id=${club.id})}" method="post" th:unless="${#lists.isEmpty(addableStudents)}">
+          <div class="field"><label for="newMember">Ajouter un étudiant comme membre actif</label>
+            <select class="input" id="newMember" name="utilisateurId" required>
+              <option value="">Choisir un étudiant…</option>
+              <option th:each="s : ${addableStudents}" th:value="${s.id}" th:text="${s.nomComplet} + ' — ' + ${s.email}">Étudiant</option>
+            </select></div>
+          <button class="btn btn-primary" type="submit"><svg class="icon icon-sm"><use href="#i-plus"/></svg> Ajouter</button>
+        </form>
+
+        <p class="empty card-pad" th:if="${#lists.isEmpty(members)}">Aucun membre pour le moment.</p>
+        <div class="table-wrap" th:unless="${#lists.isEmpty(members)}">
+          <table class="table">
+            <thead><tr><th>Étudiant</th><th>Statut</th><th>Rôle</th><th>Depuis</th><th></th></tr></thead>
+            <tbody>
+              <tr th:each="m : ${members}">
+                <td><div class="person"><span class="avatar avatar-sm" th:text="${m.initiales}">YK</span>
+                  <div><strong th:text="${m.nom}">Nom</strong><span class="sub" th:text="${m.email}">email</span></div></div></td>
+                <td><span th:class="'badge ' + (${m.statut == 'ACTIVE'} ? 'badge-active' : 'badge-inactive')"
+                          th:text="${m.statut == 'ACTIVE'} ? 'Active' : 'Inactive'">Active</span></td>
+                <td>
+                  <span th:if="${#lists.isEmpty(m.roles)}" style="color:var(--muted)">Membre</span>
+                  <span class="badge badge-role" th:each="role : ${m.roles}"
+                        th:text="${role == 'RESPONSABLE_MEDIA'} ? 'Responsable média' : 'Responsable adhésion'">Rôle</span>
+                </td>
+                <td th:text="${m.date}">Il y a 2 jours</td>
+                <td><div class="row-actions">
+                  <form th:if="${m.statut == 'ACTIVE' and #lists.isEmpty(m.roles)}"
+                        th:action="@{/club-management/{c}/adhesions/{id}/deactivate(c=${club.id},id=${m.id})}" method="post"
+                        data-confirm-msg="Désactiver cette adhésion ? L'étudiant n'aura plus accès aux publications privées.">
+                    <button class="btn btn-sm btn-danger-soft" type="submit">Désactiver</button></form>
+                  <form th:if="${m.statut == 'INACTIVE'}"
+                        th:action="@{/club-management/{c}/adhesions/{id}/accept(c=${club.id},id=${m.id})}" method="post">
+                    <input type="hidden" name="onglet" value="members">
+                    <button class="btn btn-sm btn-success-soft" type="submit">Réactiver</button></form>
+                </div></td>
+              </tr>
+            </tbody>
+          </table>
         </div>
       </section>
     </main>

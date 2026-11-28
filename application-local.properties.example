@@ -1,0 +1,5 @@
+# Copier ce fichier en application-local.properties (ignoré par Git) puis compléter.
+spring.datasource.password=VOTRE_MOT_DE_PASSE_MYSQL
+# Uniquement pour une base sans administrateur : mot de passe du compte admin@ensam.ma à créer
+# (8 caractères au minimum).
+#app.admin.password=

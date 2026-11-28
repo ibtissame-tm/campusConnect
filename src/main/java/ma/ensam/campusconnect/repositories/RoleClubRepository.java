@@ -12,9 +12,16 @@ public interface RoleClubRepository extends JpaRepository<RoleClub, Long> {
 
     List<RoleClub> findByUtilisateurId(Long utilisateurId);
 
-    boolean existsByUtilisateurIdAndClubIdAndRole(
-            Long utilisateurId,
-            Long clubId,
-            TypeRoleClub role
-    );
+    List<RoleClub> findByUtilisateurIdAndClubId(Long utilisateurId, Long clubId);
+
+    List<RoleClub> findAllByOrderByClubNomAscRoleAsc();
+
+    /** L'utilisateur gère-t-il au moins un club actif ? */
+    boolean existsByUtilisateurIdAndClubActifTrue(Long utilisateurId);
+
+    boolean existsByUtilisateurIdAndClubId(Long utilisateurId, Long clubId);
+
+    boolean existsByUtilisateurIdAndClubIdAndRole(Long utilisateurId, Long clubId, TypeRoleClub role);
+
+    void deleteByClubId(Long clubId);
 }

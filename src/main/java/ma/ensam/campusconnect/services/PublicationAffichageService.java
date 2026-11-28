@@ -14,15 +14,13 @@ import ma.ensam.campusconnect.repositories.*;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.time.Duration;
-import java.time.LocalDateTime;
-import java.time.format.DateTimeFormatter;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
+/** Lecture des publications selon les règles d'accès du livrable (section 3.3). */
 @Service
 public class PublicationAffichageService {
 
@@ -46,79 +44,80 @@ public class PublicationAffichageService {
         this.roleClubRepository = roleClubRepository;
     }
 
-    // ===================== Fils de publications =====================
+    // ===================== Pages =====================
 
-    /** Home : clubs suivis + clubs dont je suis membre + annonces de l'école. */
+    /** F14 : fil = publications des clubs suivis + publications de l'école, par date décroissante. */
     @Transactional(readOnly = true)
-    public List<PostView> accueil(String email, String type) {
+    public List<PostView> fil(String email, String type) {
         Utilisateur u = utilisateur(email);
-        Set<Long> suivis = clubsSuivis(u);
-        Set<Long> membre = clubsMembre(u);
-        return versVues(visibles(u, membre)
-                .filter(p -> p.getClub() == null
-                        || suivis.contains(p.getClub().getId())
-                        || membre.contains(p.getClub().getId()))
-                .filter(p -> correspondType(p, type)));
+        Set<Long> suivis = abonnementRepository.findByUtilisateurId(u.getId()).stream()
+                .map(a -> a.getClub().getId())
+                .collect(Collectors.toSet());
+        return versVues(visibles(u, publicationRepository.findAllByOrderByDateCreationDesc())
+                .filter(p -> p.estAnnonce() || suivis.contains(p.getClub().getId()))
+                .filter(p -> type == null || type.isBlank() || p.getType().name().equals(type)));
     }
 
-    /** Community : tout ce que je suis autorisé à voir. */
-    @Transactional(readOnly = true)
-    public List<PostView> communaute(String email, String type, String visibilite) {
-        Utilisateur u = utilisateur(email);
-        return versVues(visibles(u, clubsMembre(u))
-                .filter(p -> correspondType(p, type))
-                .filter(p -> visibilite == null || visibilite.isBlank()
-                        || visibiliteDe(p).name().equals(visibilite)));
-    }
-
-    /** Competitions : scope = all | following. */
+    /** F20 : compétitions (type COMPETITION) ; scope = all | following. */
     @Transactional(readOnly = true)
     public List<PostView> competitions(String email, String scope) {
         Utilisateur u = utilisateur(email);
-        Set<Long> suivis = clubsSuivis(u);
-        Set<Long> membre = clubsMembre(u);
+        Set<Long> suivis = abonnementRepository.findByUtilisateurId(u.getId()).stream()
+                .map(a -> a.getClub().getId())
+                .collect(Collectors.toSet());
         boolean seulementMesClubs = "following".equals(scope);
-        return versVues(visibles(u, membre)
-                .filter(p -> typeDe(p) == TypePublication.COMPETITION)
-                .filter(p -> !seulementMesClubs
-                        || (p.getClub() != null
-                        && (suivis.contains(p.getClub().getId())
-                        || membre.contains(p.getClub().getId())))));
+        return versVues(visibles(u, publicationRepository.findAllByOrderByDateCreationDesc())
+                .filter(p -> p.getType() == TypePublication.COMPETITION)
+                .filter(p -> !seulementMesClubs || (!p.estAnnonce() && suivis.contains(p.getClub().getId()))));
     }
 
-    /** Page d'un club. */
+    /** F7 / F18 : publications de la page d'un club. */
     @Transactional(readOnly = true)
     public List<PostView> duClub(String email, Long clubId) {
         Utilisateur u = utilisateur(email);
-        return versVues(visibles(u, clubsMembre(u))
-                .filter(p -> p.getClub() != null && p.getClub().getId().equals(clubId)));
+        return versVues(visibles(u, publicationRepository.findByClubIdOrderByDateCreationDesc(clubId)));
     }
 
-    // ===================== Règles métier =====================
+    /** Espace responsable : toutes les publications du club (publiques et privées). */
+    @Transactional(readOnly = true)
+    public List<PostView> pourGestion(Long clubId) {
+        return publicationRepository.findByClubIdOrderByDateCreationDesc(clubId).stream()
+                .map(this::versVue).toList();
+    }
+
+    /** Administration : publications de l'école (sans club). */
+    @Transactional(readOnly = true)
+    public List<PostView> ecole() {
+        return publicationRepository.findByClubIsNullOrderByDateCreationDesc().stream()
+                .map(this::versVue).toList();
+    }
+
+    /** Membre actif, responsable du club ou administrateur. */
+    @Transactional(readOnly = true)
+    public boolean peutVoirPrivees(String email, Long clubId) {
+        Utilisateur u = utilisateur(email);
+        return u.getRoleGlobal() == RoleGlobal.ADMIN || clubsMembre(u).contains(clubId);
+    }
+
+    // ===================== Règles d'accès =====================
 
     /**
-     * Cœur des règles :
-     *  - une publication masquée n'est jamais renvoyée ;
-     *  - une publication d'un club désactivé n'est pas renvoyée ;
-     *  - une publication PRIVEE n'est renvoyée qu'aux membres actifs du club (ou responsables) ;
-     *  - l'admin voit tout, comme dans ton PublicationService.
+     * - une publication d'un club désactivé n'est pas affichée ;
+     * - une publication PRIVEE n'est affichée qu'aux membres actifs du club, à ses responsables
+     *   et à l'administrateur principal ;
+     * - une publication de l'école est toujours publique.
      */
-    private Stream<Publication> visibles(Utilisateur u, Set<Long> clubsMembre) {
+    private Stream<Publication> visibles(Utilisateur u, List<Publication> publications) {
         boolean admin = u.getRoleGlobal() == RoleGlobal.ADMIN;
-        return publicationRepository.findByMasqueeFalseOrderByDateCreationDesc().stream()
-                .filter(p -> p.getClub() == null || p.getClub().isActive())
+        Set<Long> membre = clubsMembre(u);
+        return publications.stream()
+                .filter(p -> p.estAnnonce() || p.getClub().isActif())
                 .filter(p -> admin
                         || p.getVisibilite() != Visibilite.PRIVEE
-                        || (p.getClub() != null && clubsMembre.contains(p.getClub().getId())));
+                        || (!p.estAnnonce() && membre.contains(p.getClub().getId())));
     }
 
-    private Set<Long> clubsSuivis(Utilisateur u) {
-        return abonnementRepository.findByUtilisateurId(u.getId()).stream()
-                .map(a -> a.getClub().getId())
-                .collect(Collectors.toSet());
-    }
-
-    /** Clubs où je suis membre ACTIF, ou responsable. */
+    /** Clubs où l'utilisateur est membre ACTIF ou responsable. */
     private Set<Long> clubsMembre(Utilisateur u) {
         Set<Long> ids = new HashSet<>();
         for (Adhesion a : adhesionRepository.findByUtilisateurId(u.getId())) {
@@ -139,50 +138,24 @@ public class PublicationAffichageService {
     private PostView versVue(Publication p) {
         PostView v = new PostView();
         v.setId(p.getId());
-        v.setTitre(titreOuDefaut(p));
-        v.setContenu(p.getContenu());
-        v.setType(typeDe(p).name());
-        v.setVisibilite(visibiliteDe(p).name());
-        v.setDatePublication(dateRelative(p.getDateCreation()));
-        v.setImageUrl(p.getImageUrl() == null || p.getImageUrl().isBlank() ? null : p.getImageUrl());
-        v.setClub(p.getClub() == null ? ClubView.ecole() : ClubView.leger(p.getClub()));
+        String contenu = p.getContenu() == null ? "" : p.getContenu().trim();
+        int saut = contenu.indexOf('\n');
+        v.setTitre(saut < 0 ? contenu : contenu.substring(0, saut).trim());
+        v.setTexte(saut < 0 ? "" : contenu.substring(saut + 1).trim());
+        v.setContenu(contenu);
+        v.setType(p.getType() == null ? TypePublication.ACTUALITE.name() : p.getType().name());
+        v.setVisibilite(p.getVisibilite() == null ? Visibilite.PUBLIQUE.name() : p.getVisibilite().name());
+        v.setDatePublication(Affichage.dateRelative(p.getDateCreation()));
+        v.setModifiee(p.getDateModification() != null && p.getDateCreation() != null
+                && p.getDateModification().isAfter(p.getDateCreation().plusMinutes(1)));
+        v.setImageUrl(Affichage.nettoyer(p.getImageUrl()));
+        v.setAuteur(p.getAuteur() == null ? "" : p.getAuteur().getPrenom() + " " + p.getAuteur().getNom());
+        v.setClub(p.estAnnonce() ? ClubView.ecole() : ClubView.leger(p.getClub()));
         return v;
-    }
-
-    private TypePublication typeDe(Publication p) {
-        return p.getTypePublication() == null ? TypePublication.ACTUALITE : p.getTypePublication();
-    }
-
-    private Visibilite visibiliteDe(Publication p) {
-        return p.getVisibilite() == null ? Visibilite.PUBLIQUE : p.getVisibilite();
-    }
-
-    private boolean correspondType(Publication p, String type) {
-        return type == null || type.isBlank() || typeDe(p).name().equals(type);
-    }
-
-    private String titreOuDefaut(Publication p) {
-        if (p.getTitre() != null && !p.getTitre().isBlank()) return p.getTitre();
-        String c = p.getContenu() == null ? "" : p.getContenu().trim();
-        if (c.isEmpty()) return "Publication";
-        return c.length() <= 60 ? c : c.substring(0, 60).trim() + "…";
-    }
-
-    private String dateRelative(LocalDateTime d) {
-        if (d == null) return "";
-        Duration diff = Duration.between(d, LocalDateTime.now());
-        long min = diff.toMinutes();
-        if (min < 1) return "À l'instant";
-        if (min < 60) return "Il y a " + min + " min";
-        long h = diff.toHours();
-        if (h < 24) return "Il y a " + h + " h";
-        long j = diff.toDays();
-        if (j < 7) return "Il y a " + j + (j == 1 ? " jour" : " jours");
-        return d.format(DateTimeFormatter.ofPattern("dd/MM/yyyy"));
     }
 
     private Utilisateur utilisateur(String email) {
         return utilisateurRepository.findByEmail(email)
-                .orElseThrow(() -> new RuntimeException("Utilisateur introuvable"));
+                .orElseThrow(() -> new IllegalArgumentException("Utilisateur introuvable."));
     }
 }
